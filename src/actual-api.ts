@@ -2,6 +2,7 @@ import * as api from '@actual-app/api';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { loadSessionToken } from './session-token-store.js';
 import { BudgetFile, TransactionData, UpdateTransactionData } from './types.js';
 import { APIAccountEntity, APICategoryEntity, APICategoryGroupEntity, APIPayeeEntity } from '@actual-app/api/models';
 import { RuleEntity, TransactionEntity } from '@actual-app/core/types/models';
@@ -9,6 +10,37 @@ import { ImportTransactionEntity } from '@actual-app/core/types/models/import-tr
 
 const DEFAULT_DATA_DIR: string = path.resolve(os.homedir() || '.', '.actual');
 const DEFAULT_SYNC_TTL_MS = 60_000;
+
+type InitConfig = Parameters<typeof api.init>[0];
+
+/**
+ * Resolve the local data directory used for cached budget data and the session token file.
+ *
+ * @returns ACTUAL_DATA_DIR when set, otherwise ~/.actual
+ */
+export function resolveDataDir(): string {
+  return process.env.ACTUAL_DATA_DIR || DEFAULT_DATA_DIR;
+}
+
+/**
+ * Build the Actual API init config from environment variables.
+ *
+ * Auth resolution when ACTUAL_SERVER_URL is set:
+ * - A token persisted by `actual-mcp --login-openid` takes precedence — required for
+ *   servers using OpenID, where password login is not available to API clients.
+ * - Otherwise falls back to ACTUAL_PASSWORD.
+ *
+ * @param dataDir - Local directory where budget data is cached
+ * @returns Config for api.init()
+ */
+export function buildInitConfig(dataDir: string): InitConfig {
+  const serverURL = process.env.ACTUAL_SERVER_URL;
+  // Reason: InitConfig is a discriminated union in 26.x — each variant forbids the other auth fields
+  if (!serverURL) return { dataDir };
+  const sessionToken = loadSessionToken(dataDir);
+  if (sessionToken) return { dataDir, serverURL, sessionToken };
+  return { dataDir, serverURL, password: process.env.ACTUAL_PASSWORD ?? '' };
+}
 
 // API initialization state
 let initialized = false;
@@ -73,15 +105,11 @@ export async function initActualApi(): Promise<void> {
   initializing = true;
   try {
     console.error('Initializing Actual Budget API...');
-    const dataDir = process.env.ACTUAL_DATA_DIR || DEFAULT_DATA_DIR;
+    const dataDir = resolveDataDir();
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
-    const serverURL = process.env.ACTUAL_SERVER_URL;
-    const password = process.env.ACTUAL_PASSWORD;
-    // Reason: InitConfig is a discriminated union in 26.x — NoServerConfig forbids serverURL/password
-    const initConfig = serverURL ? { dataDir, serverURL, password: password ?? '' } : { dataDir };
-    await api.init(initConfig);
+    await api.init(buildInitConfig(dataDir));
 
     const budgets: BudgetFile[] = await api.getBudgets();
     if (!budgets || budgets.length === 0) {

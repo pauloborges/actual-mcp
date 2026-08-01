@@ -19,8 +19,10 @@ import express, { NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { isValidBearerToken } from './utils/bearer-auth.js';
-import { initActualApi, shutdownActualApi } from './actual-api.js';
+import { initActualApi, resolveDataDir, shutdownActualApi } from './actual-api.js';
 import { fetchAllAccounts } from './core/data/fetch-accounts.js';
+import { performOpenIdLogin } from './openid-login.js';
+import { loadSessionToken, saveSessionToken, sessionTokenPath } from './session-token-store.js';
 import { createServer } from './server.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
@@ -36,6 +38,7 @@ const {
     port,
     'test-resources': testResources,
     'test-custom': testCustom,
+    'login-openid': loginOpenId,
   },
 } = parseArgs({
   options: {
@@ -45,6 +48,7 @@ const {
     port: { type: 'string' },
     'test-resources': { type: 'boolean', default: false },
     'test-custom': { type: 'boolean', default: false },
+    'login-openid': { type: 'boolean', default: false },
   },
   allowPositionals: true,
 });
@@ -127,6 +131,25 @@ process.on('uncaughtException', (err) => {
 
 // Start the server
 async function main(): Promise<void> {
+  // Interactive OpenID login: obtain and persist a session token, then exit
+  if (loginOpenId) {
+    const serverURL = process.env.ACTUAL_SERVER_URL;
+    if (!serverURL) {
+      console.error('ACTUAL_SERVER_URL must be set to use --login-openid.');
+      process.exit(1);
+    }
+    try {
+      const token = await performOpenIdLogin(serverURL);
+      const dataDir = resolveDataDir();
+      saveSessionToken(dataDir, token);
+      console.log(`Login successful. Session token saved to ${sessionTokenPath(dataDir)}`);
+      process.exit(0);
+    } catch (error) {
+      console.error('OpenID login failed:', toErrorMessage(error));
+      process.exit(1);
+    }
+  }
+
   // If testing resources, verify connectivity and list accounts, then exit
   if (testResources) {
     console.log('Testing resources...');
@@ -166,9 +189,10 @@ async function main(): Promise<void> {
     console.error('Warning: Neither ACTUAL_DATA_DIR nor ACTUAL_SERVER_URL is set.');
   }
 
-  if (process.env.ACTUAL_SERVER_URL && !process.env.ACTUAL_PASSWORD) {
-    console.error('Warning: ACTUAL_SERVER_URL is set but ACTUAL_PASSWORD is not.');
+  if (process.env.ACTUAL_SERVER_URL && !process.env.ACTUAL_PASSWORD && !loadSessionToken(resolveDataDir())) {
+    console.error('Warning: ACTUAL_SERVER_URL is set but no ACTUAL_PASSWORD or stored session token was found.');
     console.error('If your server requires authentication, initialization will fail.');
+    console.error('For OpenID servers, run `actual-mcp --login-openid` first.');
   }
 
   if (useSse) {

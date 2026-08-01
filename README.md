@@ -120,6 +120,16 @@ export ACTUAL_BUDGET_SYNC_ID="your-budget-id"
 export ACTUAL_SYNC_TTL_MS="60000"
 ```
 
+Optional: OpenID authentication
+
+If your Actual server uses OpenID authentication, password login is not available to API clients. Run the interactive login once:
+
+```bash
+ACTUAL_SERVER_URL="https://your-actual-server.com" npx actual-mcp --login-openid
+```
+
+This opens your browser to sign in with your OpenID provider and saves the resulting session token to `.session-token` in your data directory (`ACTUAL_DATA_DIR`, default `~/.actual`), where the server picks it up automatically on subsequent runs — no extra configuration needed. If the token expires or is revoked, initialization fails with an authentication error — re-run the login to refresh it.
+
 Optional: separate encryption budget password
 
 If your Actual setup requires a different password to unlock the local/encrypted budget data than the server authentication password, you can set `ACTUAL_BUDGET_ENCRYPTION_PASSWORD` in addition to `ACTUAL_PASSWORD`.
